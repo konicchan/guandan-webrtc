@@ -1,0 +1,1110 @@
+/**
+ * 四人掼蛋前端交互与双排布渲染控制器
+ * 支持：纵列理牌 / 双排展开无缝切换、一键提同花顺、进贡/还贡高亮、WebRTC 4人联机
+ */
+
+import {
+  clearCustomTurnConfig,
+  hasTurnConfigured,
+  loadCustomTurnConfig,
+  saveCustomTurnConfig,
+} from './config.js';
+import {
+  HAND_TYPES,
+  findAllStraightFlushes,
+  findHints,
+  formatLevelLabel,
+  getRankPower,
+  isLevelCard,
+  isWildcard,
+  resolvePlay,
+} from './rules.js';
+import { GuandanEngine } from './engine.js';
+import { NetworkManager } from './network.js';
+import { sound } from './sound.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ==================== DOM 引用 ====================
+const lobbyView = $('lobby-view');
+const tableView = $('table-view');
+const inputNickname = $('input-nickname');
+const inputRoomCode = $('input-room-code');
+const lobbyStatus = $('lobby-status');
+const passASelector = $('pass-a-selector');
+
+const btnRoomBadge = $('btn-room-badge');
+const roomCodeDisplay = $('room-code-display');
+const tableHud = $('table-hud');
+const hudOurLevel = $('hud-our-level');
+const hudOppLevel = $('hud-opp-level');
+const hudLevelRank = $('hud-level-rank');
+const hudRuleTag = $('hud-rule-tag');
+const iceStatusBadge = $('ice-status-badge');
+const btnSound = $('btn-sound');
+const btnLeave = $('btn-leave');
+
+const waitingOverlay = $('waiting-overlay');
+const waitingRoomCode = $('waiting-room-code');
+const waitingRuleLabel = $('waiting-rule-label');
+const seatListEl = $('seat-list');
+const hostControls = $('host-controls');
+const btnStartGame = $('btn-start-game');
+const guestWaitingMsg = $('guest-waiting-msg');
+
+const tributeControls = $('tribute-controls');
+const tributeHint = $('tribute-hint');
+const btnConfirmTribute = $('btn-confirm-tribute');
+
+const playControls = $('play-controls');
+const btnPass = $('btn-pass');
+const selfHandEl = $('self-hand');
+const btnToggleLayout = $('btn-toggle-layout');
+const centerBanner = $('center-banner');
+
+const gameoverOverlay = $('gameover-overlay');
+const gameoverEmblem = $('gameover-emblem');
+const gameoverTitle = $('gameover-title');
+const gameoverDetail = $('gameover-detail');
+const gameoverRanks = $('gameover-ranks');
+const btnNextRound = $('btn-next-round');
+
+const turnModal = $('turn-modal');
+const turnUrlsInput = $('turn-urls');
+const turnUserInput = $('turn-username');
+const turnPassInput = $('turn-credential');
+const turnForceRelayInput = $('turn-force-relay');
+
+const toastContainer = $('toast-container');
+
+// ==================== 运行状态 ====================
+let mode = 'NONE'; // NONE | SOLO | HOST | GUEST
+let selectedPassARule = localStorage.getItem('gd_pass_a_rule') || 'standard';
+let handLayout = localStorage.getItem('gd_hand_layout') || 'column'; // 'column' | 'rows'
+let mySeat = 0;
+let currentState = null;
+let selectedCardIds = new Set();
+let hintList = [];
+let hintCursor = 0;
+let sfList = [];
+let sfCursor = 0;
+let lastBannerTs = 0;
+
+let isDraggingCards = false;
+let dragSelectTargetState = true;
+let lastTouchedCardId = null;
+
+const peerToSeat = new Map();
+
+// ==================== Toast & 特效 ====================
+function showToast(msg, duration = 2600) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  toastContainer.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  }, duration);
+}
+
+let bannerTimer = null;
+function showBanner(text, isBombFx = false) {
+  centerBanner.textContent = text;
+  centerBanner.classList.toggle('fx-bomb', isBombFx);
+  centerBanner.classList.remove('hidden');
+
+  if (isBombFx) {
+    tableView.classList.remove('screen-shake');
+    void tableView.offsetWidth;
+    tableView.classList.add('screen-shake');
+  }
+
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => {
+    centerBanner.classList.add('hidden');
+  }, 2000);
+}
+
+// ==================== 引擎与网络初始化 ====================
+const engine = new GuandanEngine((ev) => {
+  if (mode === 'SOLO') {
+    applyStateSnapshot(engine.getStateForSeat(0), ev);
+  } else if (mode === 'HOST') {
+    applyStateSnapshot(engine.getStateForSeat(0), ev);
+    for (const [peerId, seatIdx] of peerToSeat.entries()) {
+      net.sendToPeer(peerId, {
+        type: 'STATE',
+        state: engine.getStateForSeat(seatIdx),
+        event: ev?.type || null,
+      });
+    }
+  }
+});
+
+const net = new NetworkManager({
+  onIceState: (label, isRelay) => {
+    iceStatusBadge.textContent = `ICE: ${label}`;
+    iceStatusBadge.classList.toggle('relay', !!isRelay);
+  },
+  onPeerConnect: () => {},
+  onPeerData: (peerId, msg) => {
+    if (mode === 'HOST') handleHostReceive(peerId, msg);
+    else if (mode === 'GUEST') handleGuestReceive(msg);
+  },
+  onPeerClose: (peerId) => {
+    if (mode === 'HOST') {
+      peerToSeat.delete(peerId);
+      engine.removePlayerByPeer(peerId);
+      showToast('有玩家断开了连接');
+    } else if (mode === 'GUEST') {
+      showToast('与房主断开连接，已返回大厅', 3500);
+      leaveRoom();
+    }
+  },
+  onError: (err) => {
+    console.error('[WebRTC Error]', err);
+    const tip = err?.type === 'peer-unavailable'
+      ? '找不到该房间号，请检查是否输入正确'
+      : `联机错误: ${err?.message || err?.type || '未知错误'}`;
+    lobbyStatus.textContent = tip;
+    showToast(tip, 3500);
+  },
+});
+
+function handleHostReceive(peerId, msg) {
+  if (!msg || !msg.type) return;
+
+  if (msg.type === 'JOIN') {
+    if (engine.phase !== 'LOBBY') {
+      net.sendToPeer(peerId, { type: 'REJECT', reason: '对局已开始，无法中途加入' });
+      return;
+    }
+    const seatIdx = engine.addPlayer({ name: msg.name, peerId, isAI: false });
+    if (seatIdx === -1) {
+      net.sendToPeer(peerId, { type: 'REJECT', reason: '房间已满（最多 4 人）' });
+      return;
+    }
+    peerToSeat.set(peerId, seatIdx);
+    showToast(`${msg.name} 加入了房间`);
+    net.sendToPeer(peerId, {
+      type: 'WELCOME',
+      seat: seatIdx,
+      state: engine.getStateForSeat(seatIdx),
+    });
+    return;
+  }
+
+  const seatIdx = peerToSeat.get(peerId);
+  if (seatIdx === undefined) return;
+
+  if (msg.type === 'PLAY') {
+    const res = engine.handlePlay(seatIdx, msg.cardIds);
+    if (!res.ok) net.sendToPeer(peerId, { type: 'TOAST', message: res.reason });
+  } else if (msg.type === 'PASS') {
+    const res = engine.handlePass(seatIdx);
+    if (!res.ok) net.sendToPeer(peerId, { type: 'TOAST', message: res.reason });
+  } else if (msg.type === 'TRIBUTE') {
+    const res = engine.handleTribute(seatIdx, msg.cardId);
+    if (!res.ok) net.sendToPeer(peerId, { type: 'TOAST', message: res.reason });
+  } else if (msg.type === 'RETURN_TRIBUTE') {
+    const res = engine.handleReturnTribute(seatIdx, msg.cardId);
+    if (!res.ok) net.sendToPeer(peerId, { type: 'TOAST', message: res.reason });
+  } else if (msg.type === 'CHAT') {
+    const sender = engine.seats[seatIdx]?.name || '牌友';
+    const chatText = `${sender}: ${msg.text}`;
+    showToast(chatText, 3000);
+    net.broadcast({ type: 'TOAST', message: chatText });
+  }
+}
+
+function handleGuestReceive(msg) {
+  if (!msg || !msg.type) return;
+  if (msg.type === 'REJECT') {
+    showToast(msg.reason || '无法加入房间', 3500);
+    leaveRoom();
+  } else if (msg.type === 'WELCOME') {
+    mySeat = msg.seat;
+    enterTableUI(net.roomCode);
+    applyStateSnapshot(msg.state, { type: 'WELCOME' });
+  } else if (msg.type === 'STATE') {
+    applyStateSnapshot(msg.state, { type: msg.event });
+  } else if (msg.type === 'TOAST') {
+    showToast(msg.message, 3000);
+  }
+}
+
+// ==================== 房间流程 ====================
+function getNickname() {
+  const val = inputNickname.value.trim();
+  if (val) {
+    localStorage.setItem('gd_nickname', val);
+    return val;
+  }
+  return `牌友${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function enterTableUI(roomCode) {
+  lobbyView.classList.add('hidden');
+  tableView.classList.remove('hidden');
+  btnLeave.classList.remove('hidden');
+  if (roomCode) {
+    btnRoomBadge.classList.remove('hidden');
+    roomCodeDisplay.textContent = roomCode;
+    waitingRoomCode.textContent = roomCode;
+  } else {
+    btnRoomBadge.classList.add('hidden');
+  }
+}
+
+function leaveRoom() {
+  net.destroy();
+  peerToSeat.clear();
+  engine.resetAll(selectedPassARule);
+  mode = 'NONE';
+  currentState = null;
+  selectedCardIds.clear();
+
+  tableView.classList.add('hidden');
+  waitingOverlay.classList.add('hidden');
+  gameoverOverlay.classList.add('hidden');
+  btnRoomBadge.classList.add('hidden');
+  btnLeave.classList.add('hidden');
+  tableHud.classList.add('hidden');
+  lobbyView.classList.remove('hidden');
+  lobbyStatus.textContent = '';
+}
+
+function copyInviteLink() {
+  if (!net.roomCode) return;
+  const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(net.roomCode)}`;
+  navigator.clipboard?.writeText(url).then(
+    () => showToast(`已复制邀请链接（房间号 ${net.roomCode}）`),
+    () => showToast(`房间号：${net.roomCode}，请手动分享`)
+  );
+}
+
+// ==================== 状态渲染 ====================
+function applyStateSnapshot(state, ev) {
+  currentState = state;
+  mySeat = state.mySeat;
+  hintList = [];
+  hintCursor = 0;
+  sfList = [];
+  sfCursor = 0;
+
+  const myIds = new Set(state.myHand.map((c) => c.id));
+  for (const id of Array.from(selectedCardIds)) {
+    if (!myIds.has(id)) selectedCardIds.delete(id);
+  }
+
+  // 进贡阶段若我只有唯一候选最大牌，自动帮用户预选，省心省力
+  if (state.tributePrompt?.needMe && state.tributePrompt.mode === 'TRIBUTE') {
+    if (selectedCardIds.size === 0 && state.tributePrompt.validIds.length > 0) {
+      selectedCardIds.add(state.tributePrompt.validIds[0]);
+    }
+  }
+
+  // 音效触发
+  if (ev?.type === 'PASS') sound.pass();
+  else if (ev?.type === 'JIEFENG') sound.jiefeng();
+  else if (ev?.type === 'TRIBUTE_START' || ev?.type === 'RETURN_TRIBUTE_START') sound.tribute();
+  else if (ev?.type === 'PLAY') {
+    const t = state.lastPlay?.analysis?.type;
+    if (t === HAND_TYPES.STRAIGHT_FLUSH) sound.straightFlush();
+    else if (t === HAND_TYPES.BOMB || t === HAND_TYPES.FOUR_KINGS) sound.bomb();
+    else sound.play();
+  } else if (ev?.type === 'ROUND_OVER' && state.roundSummary) {
+    const myTeam = mySeat % 2;
+    if (state.roundSummary.winTeam === myTeam) sound.win();
+    else sound.lose();
+  }
+
+  if (state.bannerEvent && state.bannerEvent.ts !== lastBannerTs) {
+    lastBannerTs = state.bannerEvent.ts;
+    const isBombFx = /炸弹|天王炸|同花顺/.test(state.bannerEvent.text);
+    showBanner(state.bannerEvent.text, isBombFx);
+  }
+
+  renderAll();
+}
+
+function renderAll() {
+  if (!currentState) return;
+  const st = currentState;
+
+  if (st.phase === 'LOBBY') {
+    waitingOverlay.classList.remove('hidden');
+    tableHud.classList.add('hidden');
+    gameoverOverlay.classList.add('hidden');
+    renderWaitingLobby(st);
+  } else {
+    waitingOverlay.classList.add('hidden');
+    tableHud.classList.remove('hidden');
+    renderHud(st);
+  }
+
+  // 4人逆时针座位映射：自己(bottom) -> 下家(right) -> 对家/队友(top) -> 上家(left)
+  const rightIdx = (mySeat + 1) % 4;
+  const topIdx = (mySeat + 2) % 4;
+  const leftIdx = (mySeat + 3) % 4;
+
+  renderSeatBox('top', st.seats[topIdx], topIdx, st, false);
+  renderSeatBox('left', st.seats[leftIdx], leftIdx, st, true);
+  renderSeatBox('right', st.seats[rightIdx], rightIdx, st, true);
+  renderSelf(st.seats[mySeat], mySeat, st);
+
+  if ((st.phase === 'ROUND_OVER' || st.phase === 'MATCH_OVER') && st.roundSummary) {
+    renderGameOver(st);
+  } else {
+    gameoverOverlay.classList.add('hidden');
+  }
+}
+
+function renderHud(st) {
+  const myTeam = mySeat % 2;
+  const oppTeam = 1 - myTeam;
+  hudOurLevel.textContent = formatLevelLabel(st.teamLevels[myTeam]);
+  hudOppLevel.textContent = formatLevelLabel(st.teamLevels[oppTeam]);
+  hudLevelRank.textContent = formatLevelLabel(st.levelRank);
+
+  let ruleText = st.passARule === 'standard' ? '标准过A' : '简化过A';
+  if (st.levelRank === 14 && st.passARule === 'standard') {
+    const tries = st.aAttempts[st.bankerTeam] || 0;
+    ruleText = `打A (${tries + 1}/3)`;
+  }
+  hudRuleTag.textContent = ruleText;
+}
+
+function renderWaitingLobby(st) {
+  waitingRuleLabel.textContent =
+    st.passARule === 'standard'
+      ? '标准过 A（队友不能末游 · 3次不过退2）'
+      : '简化过 A（打 A 抓头游即胜）';
+
+  seatListEl.innerHTML = '';
+  for (let i = 0; i < 4; i++) {
+    const seat = st.seats[i];
+    const teamText = i % 2 === 0 ? '红队' : '蓝队';
+    const row = document.createElement('div');
+    row.className = 'seat-item';
+    if (seat) {
+      const tag = i === 0
+        ? '<span class="badge host">房主</span>'
+        : seat.isAI
+          ? '<span class="badge">AI 机器人</span>'
+          : '<span class="badge">已入座</span>';
+      row.innerHTML = `<span>${i + 1}号位 (${teamText}) · <strong>${escapeHtml(seat.name)}</strong></span>${tag}`;
+    } else {
+      row.innerHTML = `<span>${i + 1}号位 (${teamText}) · 空位</span><span class="badge empty">等待加入</span>`;
+    }
+    seatListEl.appendChild(row);
+  }
+
+  const isHost = mode === 'HOST';
+  hostControls.classList.toggle('hidden', !isHost);
+  guestWaitingMsg.classList.toggle('hidden', isHost);
+  if (isHost) {
+    btnStartGame.disabled = !st.seats.every((s) => s !== null);
+  }
+}
+
+function getFinishMedal(seatIdx, finishOrder) {
+  const pos = finishOrder.indexOf(seatIdx);
+  if (pos === -1) return null;
+  return ['头游', '二游', '三游', '末游'][pos] || null;
+}
+
+function renderSeatBox(side, seat, seatIdx, st, hasDeck) {
+  const nameEl = $(`${side}-name`);
+  const avatarEl = $(`${side}-avatar`);
+  const medalEl = $(`${side}-medal`);
+  const countEl = $(`${side}-count`);
+  const turnEl = $(`${side}-turn`);
+  const playedEl = $(`${side}-played`);
+  const box = $(`seat-${side}`).querySelector('.player-box');
+
+  if (!seat) {
+    nameEl.textContent = '等待加入';
+    countEl.textContent = '0';
+    medalEl.classList.add('hidden');
+    turnEl.classList.add('hidden');
+    playedEl.innerHTML = '';
+    box.classList.remove('active-turn');
+    return;
+  }
+
+  nameEl.textContent = seat.name;
+  avatarEl.textContent = seat.isAI ? '🤖' : '👤';
+  countEl.textContent = seat.cardCount;
+
+  if (hasDeck) {
+    const deckEl = $(`${side}-deck`);
+    deckEl.classList.toggle('low-cards', st.phase === 'PLAYING' && seat.cardCount > 0 && seat.cardCount <= 5);
+  }
+
+  const medal = getFinishMedal(seatIdx, st.finishOrder);
+  if (medal) {
+    medalEl.textContent = medal;
+    medalEl.classList.remove('hidden');
+  } else {
+    medalEl.classList.add('hidden');
+  }
+
+  const isTurn = st.phase === 'PLAYING' && st.currentTurn === seatIdx;
+  turnEl.classList.toggle('hidden', !isTurn);
+  box.classList.toggle('active-turn', isTurn);
+
+  renderPlayedZone(playedEl, seat.lastAction, st.levelRank);
+}
+
+function renderSelf(seat, seatIdx, st) {
+  const nameEl = $('self-name');
+  const countEl = $('self-count');
+  const turnEl = $('self-turn');
+  const medalEl = $('self-medal');
+  const playedEl = $('self-played');
+  const box = $('seat-bottom').querySelector('.player-box');
+
+  if (seat) {
+    nameEl.textContent = seat.name;
+    countEl.textContent = seat.cardCount;
+    renderPlayedZone(playedEl, seat.lastAction, st.levelRank);
+  }
+
+  const medal = getFinishMedal(seatIdx, st.finishOrder);
+  if (medal) {
+    medalEl.textContent = medal;
+    medalEl.classList.remove('hidden');
+  } else {
+    medalEl.classList.add('hidden');
+  }
+
+  const isMyTurn = st.phase === 'PLAYING' && st.currentTurn === seatIdx;
+  turnEl.classList.toggle('hidden', !isMyTurn);
+  box.classList.toggle('active-turn', isMyTurn);
+
+  // 进贡 / 还贡栏
+  if ((st.phase === 'TRIBUTE' || st.phase === 'RETURN_TRIBUTE') && st.tributePrompt) {
+    tributeControls.classList.remove('hidden');
+    tributeHint.textContent = st.tributePrompt.text;
+    btnConfirmTribute.classList.toggle('hidden', !st.tributePrompt.needMe);
+    btnConfirmTribute.textContent = st.tributePrompt.mode === 'TRIBUTE' ? '确认进贡' : '确认还贡';
+  } else {
+    tributeControls.classList.add('hidden');
+  }
+
+  // 出牌栏
+  if (st.phase === 'PLAYING' && isMyTurn) {
+    playControls.classList.remove('hidden');
+    const isLeading = !st.lastPlay || st.lastPlay.seat === seatIdx;
+    btnPass.disabled = isLeading;
+  } else {
+    playControls.classList.add('hidden');
+  }
+
+  // 渲染手牌（两种排布模式）
+  renderSelfHand(st);
+}
+
+function updateLayoutButtonLabel() {
+  btnToggleLayout.textContent = handLayout === 'column' ? '🗂 纵列理牌' : '🃏 双排展开';
+}
+
+function renderSelfHand(st) {
+  selfHandEl.innerHTML = '';
+  const hand = st.myHand || [];
+  if (hand.length === 0) return;
+
+  const restrictIds = st.tributePrompt?.needMe ? new Set(st.tributePrompt.validIds) : null;
+
+  selfHandEl.classList.toggle('layout-column', handLayout === 'column');
+  selfHandEl.classList.toggle('layout-rows', handLayout === 'rows');
+
+  if (handLayout === 'column') {
+    renderColumnLayout(hand, st.levelRank, restrictIds);
+  } else {
+    renderTwoRowLayout(hand, st.levelRank, restrictIds);
+  }
+}
+
+/**
+ * 模式 A：纵列理牌（同点数纵向堆叠，炸弹自动标红金徽章）
+ */
+function renderColumnLayout(hand, levelRank, restrictIds) {
+  const groups = new Map();
+  for (const c of hand) {
+    const p = getRankPower(c.naturalValue, levelRank);
+    if (!groups.has(p)) groups.set(p, []);
+    groups.get(p).push(c);
+  }
+
+  const sortedPowers = Array.from(groups.keys()).sort((a, b) => b - a);
+  const wrap = document.createElement('div');
+  wrap.className = 'columns-wrap';
+
+  const vw = window.innerWidth;
+  const colCount = sortedPowers.length;
+  const isMobile = vw <= 720;
+  const baseCardW = isMobile ? 44 : 58;
+  const availW = Math.min(vw - 16, 1080);
+
+  // 动态计算列间距，尽量在一屏内舒展排布
+  let gap = isMobile ? 3 : 5;
+  if (colCount > 1 && colCount * (baseCardW + gap) > availW) {
+    gap = Math.max(isMobile ? -12 : -8, Math.floor((availW - colCount * baseCardW) / (colCount - 1)));
+  }
+  wrap.style.setProperty('--col-gap', `${gap}px`);
+
+  for (const p of sortedPowers) {
+    const colCards = groups.get(p);
+    const colEl = document.createElement('div');
+    colEl.className = 'rank-col';
+
+    // 同点数数量越多，纵向叠得越紧凑，避免撑高屏幕
+    const stackY = isMobile
+      ? colCards.length >= 6 ? -52 : colCards.length >= 4 ? -48 : -44
+      : colCards.length >= 6 ? -66 : colCards.length >= 4 ? -61 : -56;
+    colEl.style.setProperty('--col-stack-y', `${stackY}px`);
+
+    if (p <= 15 && colCards.length >= 4) {
+      const tag = document.createElement('span');
+      tag.className = 'col-bomb-tag';
+      tag.textContent = `${colCards.length}炸`;
+      colEl.appendChild(tag);
+    }
+
+    for (const card of colCards) {
+      const cardEl = buildInteractiveCard(card, levelRank, restrictIds);
+      colEl.appendChild(cardEl);
+    }
+    wrap.appendChild(colEl);
+  }
+
+  selfHandEl.appendChild(wrap);
+}
+
+/**
+ * 模式 B：双排横向展开（经典扇面滑动连选）
+ */
+function renderTwoRowLayout(hand, levelRank, restrictIds) {
+  const vw = window.innerWidth;
+  const useTwoRows = hand.length > 13 || (vw <= 720 && hand.length > 10);
+  const rows = useTwoRows
+    ? [hand.slice(0, Math.ceil(hand.length / 2)), hand.slice(Math.ceil(hand.length / 2))]
+    : [hand];
+
+  rows.forEach((rowCards, rowIdx) => {
+    const rowEl = document.createElement('div');
+    rowEl.className = `hand-row ${rowIdx === 1 ? 'row-bottom' : 'row-top'}`;
+    const overlap = computeRowOverlap(rowCards.length, vw);
+    rowEl.style.setProperty('--card-overlap', `${overlap}px`);
+
+    for (const card of rowCards) {
+      rowEl.appendChild(buildInteractiveCard(card, levelRank, restrictIds));
+    }
+    selfHandEl.appendChild(rowEl);
+  });
+}
+
+function computeRowOverlap(count, vw) {
+  if (count <= 1) return 0;
+  const isMobile = vw <= 720;
+  const cardW = isMobile ? 54 : 66;
+  const maxStep = isMobile ? 30 : 38;
+  const minStep = isMobile ? 18 : 22;
+  const availW = Math.min(vw - 20, 960);
+  const idealStep = (availW - cardW) / (count - 1);
+  const step = Math.max(minStep, Math.min(maxStep, idealStep));
+  return Math.round(step - cardW);
+}
+
+function buildInteractiveCard(card, levelRank, restrictIds) {
+  const cardEl = createCardElement(card, false, levelRank);
+  cardEl.dataset.cardId = String(card.id);
+  const disabled = restrictIds && !restrictIds.has(card.id);
+
+  if (disabled) {
+    cardEl.classList.add('disabled-card');
+    return cardEl;
+  }
+
+  if (selectedCardIds.has(card.id)) {
+    cardEl.classList.add('selected');
+  }
+
+  const isSinglePickOnly = !!restrictIds;
+
+  cardEl.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    if (isSinglePickOnly) {
+      selectedCardIds = new Set([card.id]);
+      sound.select();
+      renderSelfHand(currentState);
+      return;
+    }
+    isDraggingCards = true;
+    dragSelectTargetState = !selectedCardIds.has(card.id);
+    setCardSelected(card.id, cardEl, dragSelectTargetState);
+  });
+
+  cardEl.addEventListener('mouseenter', () => {
+    if (isDraggingCards && !isSinglePickOnly) {
+      setCardSelected(card.id, cardEl, dragSelectTargetState);
+    }
+  });
+
+  cardEl.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (isSinglePickOnly) {
+      selectedCardIds = new Set([card.id]);
+      sound.select();
+      renderSelfHand(currentState);
+      return;
+    }
+    isDraggingCards = true;
+    dragSelectTargetState = !selectedCardIds.has(card.id);
+    lastTouchedCardId = card.id;
+    setCardSelected(card.id, cardEl, dragSelectTargetState);
+  }, { passive: false });
+
+  return cardEl;
+}
+
+selfHandEl.addEventListener('touchmove', (e) => {
+  if (!isDraggingCards || !e.touches[0]) return;
+  if (currentState?.tributePrompt?.needMe) return;
+  e.preventDefault();
+  const touch = e.touches[0];
+  const target = document.elementFromPoint(touch.clientX, touch.clientY)?.closest('.card');
+  if (!target || !target.dataset.cardId || target.classList.contains('disabled-card')) return;
+  const cardId = Number(target.dataset.cardId);
+  if (cardId !== lastTouchedCardId) {
+    lastTouchedCardId = cardId;
+    setCardSelected(cardId, target, dragSelectTargetState);
+  }
+}, { passive: false });
+
+window.addEventListener('mouseup', () => { isDraggingCards = false; });
+window.addEventListener('touchend', () => {
+  isDraggingCards = false;
+  lastTouchedCardId = null;
+});
+window.addEventListener('resize', () => {
+  if (currentState && currentState.phase !== 'LOBBY') {
+    renderSelfHand(currentState);
+  }
+});
+
+function setCardSelected(cardId, el, selected) {
+  const had = selectedCardIds.has(cardId);
+  if (selected && !had) {
+    selectedCardIds.add(cardId);
+    el.classList.add('selected');
+    sound.select();
+  } else if (!selected && had) {
+    selectedCardIds.delete(cardId);
+    el.classList.remove('selected');
+    sound.select();
+  }
+}
+
+function renderPlayedZone(container, lastAction, levelRank) {
+  container.innerHTML = '';
+  if (!lastAction) return;
+
+  if ((lastAction.type === 'PLAY' || lastAction.type === 'TRIBUTE') && lastAction.cards?.length > 0) {
+    const row = document.createElement('div');
+    row.className = 'played-cards-row';
+    for (const c of lastAction.cards) {
+      row.appendChild(createCardElement(c, true, levelRank));
+    }
+    container.appendChild(row);
+
+    if (lastAction.label && (lastAction.cards.length >= 3 || lastAction.type === 'TRIBUTE')) {
+      const tag = document.createElement('div');
+      tag.className = 'played-type-pill';
+      tag.textContent = lastAction.label;
+      container.appendChild(tag);
+    }
+  } else if (lastAction.label) {
+    const pill = document.createElement('div');
+    pill.className = `pass-label ${lastAction.type === 'TRIBUTE' ? 'tribute-tag' : ''}`;
+    pill.textContent = lastAction.label;
+    container.appendChild(pill);
+  }
+}
+
+function createCardElement(card, isPlayed, levelRank) {
+  const el = document.createElement('div');
+  const cls = ['card'];
+  const wild = isWildcard(card, levelRank);
+  const lvl = isLevelCard(card, levelRank);
+
+  if (isPlayed) cls.push('played');
+  if (card.color === 'red') cls.push('red');
+  if (card.color === 'joker-small') cls.push('joker-small');
+  if (card.color === 'joker-big') cls.push('joker-big');
+  if (wild) cls.push('wildcard');
+  else if (lvl) cls.push('level-card');
+  el.className = cls.join(' ');
+
+  const isJoker = card.naturalValue >= 16;
+  const badgeHtml = wild
+    ? '<span class="card-wild-badge">配</span>'
+    : lvl && !isPlayed
+      ? '<span class="card-level-dot">级</span>'
+      : '';
+
+  el.innerHTML = `
+    <div class="card-corner">
+      <span class="card-rank">${card.label}</span>
+      ${isJoker ? '' : `<span class="card-suit">${card.symbol}</span>`}
+    </div>
+    ${badgeHtml}
+    <div class="card-center-suit">${card.symbol}</div>
+  `;
+  return el;
+}
+
+function renderGameOver(st) {
+  const sum = st.roundSummary;
+  const myTeam = mySeat % 2;
+  const iWon = sum.winTeam === myTeam;
+  const isMatchOver = st.phase === 'MATCH_OVER';
+
+  gameoverOverlay.classList.remove('hidden');
+  gameoverEmblem.textContent = isMatchOver ? (iWon ? '👑' : '🏁') : (iWon ? '🏆' : '💪');
+  gameoverTitle.textContent = isMatchOver
+    ? (iWon ? '恭喜过 A，赢得整场胜利！' : '对方过 A，本场落败')
+    : (iWon ? `我方胜利 · ${sum.finishTitle}` : `对方胜利 · ${sum.finishTitle}`);
+
+  const ourLv = formatLevelLabel(sum.teamLevels[myTeam]);
+  const oppLv = formatLevelLabel(sum.teamLevels[1 - myTeam]);
+  gameoverDetail.textContent = `${sum.statusNote}（当前级别：我方打 ${ourLv} · 对方打 ${oppLv}）`;
+
+  const rankNames = ['头游', '二游', '三游', '末游'];
+  gameoverRanks.innerHTML = '';
+  sum.finishOrder.forEach((seatIdx, pos) => {
+    const s = st.seats[seatIdx];
+    const sideLabel = seatIdx % 2 === myTeam ? '我方' : '对方';
+    const row = document.createElement('div');
+    row.className = 'score-row';
+    row.innerHTML = `
+      <span><strong>${escapeHtml(s.name)}</strong>（${sideLabel}）</span>
+      <span class="rank-pill">${rankNames[pos]}</span>
+    `;
+    gameoverRanks.appendChild(row);
+  });
+
+  btnNextRound.textContent = isMatchOver ? '重开新局（从2打起）' : '进入下一局';
+  btnNextRound.classList.toggle('hidden', mode === 'GUEST');
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[m]));
+}
+
+// ==================== 用户操作事件 ====================
+// 过 A 规则选择
+passASelector.querySelectorAll('.seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedPassARule = btn.dataset.rule;
+    localStorage.setItem('gd_pass_a_rule', selectedPassARule);
+    syncPassASelector();
+  });
+});
+
+function syncPassASelector() {
+  passASelector.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.rule === selectedPassARule);
+  });
+}
+
+$('btn-create-room').addEventListener('click', async () => {
+  const name = getNickname();
+  lobbyStatus.textContent = '正在连接信令服务器并创建 4 人房间...';
+  try {
+    mode = 'HOST';
+    const { roomCode } = await net.createRoom();
+    engine.resetAll(selectedPassARule);
+    engine.addPlayer({ name, peerId: null, isAI: false, seatIndex: 0 });
+    mySeat = 0;
+    enterTableUI(roomCode);
+    showToast(`房间 ${roomCode} 已创建，点击顶部可复制邀请链接`);
+  } catch (err) {
+    mode = 'NONE';
+    lobbyStatus.textContent = err?.message || '创建房间失败';
+  }
+});
+
+$('btn-join-room').addEventListener('click', async () => {
+  const code = inputRoomCode.value.trim().toUpperCase();
+  if (!code) {
+    showToast('请输入房间号');
+    return;
+  }
+  const name = getNickname();
+  lobbyStatus.textContent = `正在通过 WebRTC 连接房间 ${code}...`;
+  try {
+    mode = 'GUEST';
+    await net.joinRoom(code, name);
+  } catch (err) {
+    mode = 'NONE';
+    lobbyStatus.textContent = err?.message || '加入房间失败';
+  }
+});
+
+$('btn-solo-ai').addEventListener('click', () => {
+  const name = getNickname();
+  mode = 'SOLO';
+  engine.resetAll(selectedPassARule);
+  engine.addPlayer({ name, isAI: false, seatIndex: 0 });
+  engine.fillEmptySeatsWithAI();
+  mySeat = 0;
+  enterTableUI(null);
+  engine.startNewMatch();
+});
+
+$('btn-fill-ai').addEventListener('click', () => {
+  if (mode === 'HOST') engine.fillEmptySeatsWithAI();
+});
+
+btnStartGame.addEventListener('click', () => {
+  if (mode === 'HOST') engine.startNewMatch();
+});
+
+$('btn-copy-invite').addEventListener('click', copyInviteLink);
+btnRoomBadge.addEventListener('click', copyInviteLink);
+btnLeave.addEventListener('click', leaveRoom);
+$('btn-back-lobby').addEventListener('click', leaveRoom);
+
+btnNextRound.addEventListener('click', () => {
+  if (mode === 'HOST' || mode === 'SOLO') {
+    selectedCardIds.clear();
+    if (currentState?.phase === 'MATCH_OVER') {
+      engine.startNewMatch();
+    } else {
+      engine.startRound();
+    }
+  }
+});
+
+// 确认进贡 / 还贡
+btnConfirmTribute.addEventListener('click', () => {
+  if (!currentState?.tributePrompt?.needMe) return;
+  const ids = Array.from(selectedCardIds);
+  if (ids.length !== 1) {
+    showToast('请只选择 1 张合法的牌');
+    return;
+  }
+  const cardId = ids[0];
+  const isTribute = currentState.tributePrompt.mode === 'TRIBUTE';
+  selectedCardIds.clear();
+
+  if (mode === 'GUEST') {
+    net.sendToHost({ type: isTribute ? 'TRIBUTE' : 'RETURN_TRIBUTE', cardId });
+  } else {
+    const res = isTribute
+      ? engine.handleTribute(mySeat, cardId)
+      : engine.handleReturnTribute(mySeat, cardId);
+    if (!res.ok) showToast(res.reason);
+  }
+});
+
+// 出牌按钮
+$('btn-play').addEventListener('click', () => {
+  if (!currentState) return;
+  const ids = Array.from(selectedCardIds);
+  if (ids.length === 0) {
+    showToast('请先选择要打出的牌');
+    return;
+  }
+  const chosen = currentState.myHand.filter((c) => selectedCardIds.has(c.id));
+  const isLeading = !currentState.lastPlay || currentState.lastPlay.seat === mySeat;
+  const analysis = resolvePlay(
+    chosen,
+    isLeading ? null : currentState.lastPlay.analysis,
+    currentState.levelRank
+  );
+  if (!analysis) {
+    showToast(isLeading ? '所选牌不符合掼蛋牌型规则' : '所选牌压不过上家');
+    return;
+  }
+
+  if (mode === 'GUEST') {
+    net.sendToHost({ type: 'PLAY', cardIds: ids });
+  } else {
+    const res = engine.handlePlay(mySeat, ids);
+    if (!res.ok) showToast(res.reason);
+  }
+});
+
+// 不出按钮
+btnPass.addEventListener('click', () => {
+  selectedCardIds.clear();
+  if (mode === 'GUEST') {
+    net.sendToHost({ type: 'PASS' });
+  } else {
+    const res = engine.handlePass(mySeat);
+    if (!res.ok) showToast(res.reason);
+  }
+});
+
+// 重选按钮
+$('btn-clear').addEventListener('click', () => {
+  selectedCardIds.clear();
+  if (currentState) renderSelfHand(currentState);
+});
+
+// 提示按钮
+$('btn-hint').addEventListener('click', () => {
+  if (!currentState) return;
+  if (hintList.length === 0) {
+    const isLeading = !currentState.lastPlay || currentState.lastPlay.seat === mySeat;
+    hintList = findHints(
+      currentState.myHand,
+      isLeading ? null : currentState.lastPlay.analysis,
+      currentState.levelRank
+    );
+    hintCursor = 0;
+  }
+  if (hintList.length === 0) {
+    showToast('没有能压过上家的牌，建议点击“不出”');
+    return;
+  }
+  const pick = hintList[hintCursor % hintList.length];
+  hintCursor += 1;
+  selectedCardIds = new Set(pick.map((c) => c.id));
+  sound.select();
+  renderSelfHand(currentState);
+});
+
+// 手牌排布切换（纵列理牌 <-> 双排展开）
+btnToggleLayout.addEventListener('click', () => {
+  handLayout = handLayout === 'column' ? 'rows' : 'column';
+  localStorage.setItem('gd_hand_layout', handLayout);
+  updateLayoutButtonLabel();
+  if (currentState) renderSelfHand(currentState);
+  showToast(handLayout === 'column' ? '已切换：纵列理牌（炸弹一目了然）' : '已切换：双排横向展开');
+});
+
+// 一键提同花顺
+$('btn-pick-sf').addEventListener('click', () => {
+  if (!currentState || currentState.myHand.length < 5) return;
+  if (sfList.length === 0) {
+    sfList = findAllStraightFlushes(currentState.myHand, currentState.levelRank, true);
+    sfCursor = 0;
+  }
+  if (sfList.length === 0) {
+    showToast('当前手牌中暂无同花顺');
+    return;
+  }
+  const pick = sfList[sfCursor % sfList.length];
+  sfCursor += 1;
+  selectedCardIds = new Set(pick.cards.map((c) => c.id));
+  sound.select();
+  renderSelfHand(currentState);
+  showToast(
+    pick.wildsUsed > 0
+      ? `已选中同花顺（含 ${pick.wildsUsed} 张逢人配）`
+      : '已选中纯同花顺！'
+  );
+});
+
+// 快捷聊天
+document.querySelectorAll('.emote-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const text = btn.dataset.msg;
+    if (mode === 'GUEST') {
+      net.sendToHost({ type: 'CHAT', text });
+    } else if (mode === 'HOST') {
+      const myName = engine.seats[0]?.name || '房主';
+      const full = `${myName}: ${text}`;
+      showToast(full, 3000);
+      net.broadcast({ type: 'TOAST', message: full });
+    } else {
+      showToast(`我: ${text}`, 2400);
+    }
+  });
+});
+
+// 音效开关
+btnSound.addEventListener('click', () => {
+  sound.enabled = !sound.enabled;
+  btnSound.textContent = sound.enabled ? '🔊' : '🔇';
+});
+
+// ==================== TURN 配置弹窗 ====================
+function syncTurnBadge() {
+  const ok = hasTurnConfigured();
+  const custom = loadCustomTurnConfig();
+  if (custom?.forceRelay) {
+    iceStatusBadge.textContent = 'ICE: 强制 TURN';
+    iceStatusBadge.classList.add('relay');
+  } else {
+    iceStatusBadge.textContent = ok ? 'ICE: TURN 已配置' : 'ICE: STUN 默认';
+    iceStatusBadge.classList.toggle('relay', ok);
+  }
+}
+
+$('btn-turn-settings').addEventListener('click', () => {
+  const saved = loadCustomTurnConfig();
+  turnUrlsInput.value = saved?.urls ? saved.urls.join('\n') : '';
+  turnUserInput.value = saved?.username || '';
+  turnPassInput.value = saved?.credential || '';
+  turnForceRelayInput.checked = !!saved?.forceRelay;
+  turnModal.classList.remove('hidden');
+});
+
+$('btn-close-turn').addEventListener('click', () => turnModal.classList.add('hidden'));
+
+$('btn-save-turn').addEventListener('click', () => {
+  const urls = turnUrlsInput.value
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  saveCustomTurnConfig({
+    urls,
+    username: turnUserInput.value.trim(),
+    credential: turnPassInput.value.trim(),
+    forceRelay: turnForceRelayInput.checked,
+  });
+  syncTurnBadge();
+  turnModal.classList.add('hidden');
+  showToast('TURN 配置已保存（下次创建/加入房间时生效）');
+});
+
+$('btn-reset-turn').addEventListener('click', () => {
+  clearCustomTurnConfig();
+  turnUrlsInput.value = '';
+  turnUserInput.value = '';
+  turnPassInput.value = '';
+  turnForceRelayInput.checked = false;
+  syncTurnBadge();
+  showToast('已恢复默认 Metered.ca TURN 配置');
+});
+
+// ==================== 初始化 ====================
+(function init() {
+  const savedName = localStorage.getItem('gd_nickname');
+  if (savedName) inputNickname.value = savedName;
+
+  syncPassASelector();
+  updateLayoutButtonLabel();
+  syncTurnBadge();
+
+  const params = new URLSearchParams(window.location.search);
+  const roomFromUrl = params.get('room');
+  if (roomFromUrl) {
+    inputRoomCode.value = roomFromUrl.toUpperCase();
+    lobbyStatus.textContent = `已自动填入邀请房间号 ${roomFromUrl.toUpperCase()}，点击“加入房间”即可入座`;
+  }
+})();
