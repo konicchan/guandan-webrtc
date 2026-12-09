@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#062117" />
+  <title>四人掼蛋 · WebRTC 联机版</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <!-- ==================== 顶部状态栏 ==================== -->
+    <header class="top-bar">
+      <div class="top-left">
+        <div class="brand">
+          <span class="brand-emblem" aria-hidden="true">♥</span>
+          <span class="brand-text">四人掼蛋</span>
+        </div>
+        <button id="btn-room-badge" class="room-badge hidden" title="点击复制邀请链接">
+          <span class="room-dot"></span>
+          <strong id="room-code-display">----</strong>
+          <span class="copy-hint">复制</span>
+        </button>
+      </div>
+
+      <div class="top-right">
+        <span id="ice-status-badge" class="ice-badge" title="WebRTC 连接 / TURN 状态">ICE: 就绪</span>
+        <button id="btn-turn-settings" class="icon-btn" title="配置 TURN / STUN 服务器">
+          <span class="btn-ico">⚙</span><span class="btn-lbl">TURN</span>
+        </button>
+        <button id="btn-sound" class="icon-btn square" title="音效开关">🔊</button>
+        <button id="btn-leave" class="icon-btn danger hidden" title="退出房间">退出</button>
+      </div>
+    </header>
+
+    <!-- ==================== 大厅界面 ==================== -->
+    <main id="lobby-view" class="lobby-view">
+      <div class="lobby-backdrop" aria-hidden="true">
+        <div class="ambient-ring ring-1"></div>
+        <div class="ambient-ring ring-2"></div>
+      </div>
+
+      <div class="lobby-card">
+        <div class="lobby-hero">
+          <div class="hero-cards" aria-hidden="true">
+            <span class="hero-card hc-left"><span>A</span><span>♠</span></span>
+            <span class="hero-card hc-mid"><span>2</span><span>♥</span><small>配</small></span>
+            <span class="hero-card hc-right"><span>王</span><span>👑</span></span>
+          </div>
+          <h1>四人掼蛋</h1>
+          <p class="subtitle">2v2 团队升级 · 逢人配 · 进贡抗贡 · 接风 · WebRTC 联机</p>
+        </div>
+
+        <div class="lobby-section">
+          <div class="form-group">
+            <label for="input-nickname">牌友昵称</label>
+            <input id="input-nickname" type="text" maxlength="12" placeholder="输入昵称（如：淮安牌王）" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>过 A 规则设置（创建房间 / 单机生效）</label>
+            <div class="rule-segmented" id="pass-a-selector">
+              <button type="button" class="seg-btn active" data-rule="standard">
+                <strong>标准过 A</strong>
+                <span>队友不能末游 · 3次不过退2</span>
+              </button>
+              <button type="button" class="seg-btn" data-rule="simple">
+                <strong>简化过 A</strong>
+                <span>打A抓头游即获胜</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="lobby-actions">
+            <button id="btn-create-room" class="btn primary large">
+              <span>创建联机房间</span>
+            </button>
+            <button id="btn-solo-ai" class="btn secondary large">
+              <span>单机人机练手</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="divider"><span>或通过房间号加入好友</span></div>
+
+        <div class="join-row">
+          <input id="input-room-code" type="text" maxlength="16" placeholder="输入房间号（如 GD-8A2K）" autocomplete="off" />
+          <button id="btn-join-room" class="btn accent">加入房间</button>
+        </div>
+
+        <div id="lobby-status" class="lobby-status"></div>
+      </div>
+    </main>
+
+    <!-- ==================== 牌桌界面 ==================== -->
+    <main id="table-view" class="table-view hidden">
+      <!-- 牌桌丝绒装饰线与中央暗纹 -->
+      <div class="table-felt-decor" aria-hidden="true">
+        <div class="table-rail"></div>
+        <div class="table-watermark">
+          <span class="wm-suits">♠ ♥ ♣ ♦</span>
+          <span class="wm-title">GUAN DAN</span>
+        </div>
+      </div>
+
+      <!-- 顶部中央牌局 HUD（两队级别 + 本局主级牌 + 过A规则） -->
+      <div id="table-hud" class="table-hud hidden">
+        <div class="hud-team team-us">
+          <span class="hud-label">我方</span>
+          <strong id="hud-our-level" class="hud-val">2</strong>
+        </div>
+        <div class="hud-sep"></div>
+        <div class="hud-level-badge" id="hud-wild-card" title="本局主级牌（红桃为逢人配）">
+          <span class="wild-mini">♥<strong id="hud-level-rank">2</strong></span>
+          <div class="wild-meta">
+            <span class="wild-title">本局逢人配</span>
+            <span class="wild-sub" id="hud-rule-tag">标准过A</span>
+          </div>
+        </div>
+        <div class="hud-sep"></div>
+        <div class="hud-team team-them">
+          <span class="hud-label">对方</span>
+          <strong id="hud-opp-level" class="hud-val">2</strong>
+        </div>
+      </div>
+
+      <!-- 等待开局 / 4人座位面板 -->
+      <div id="waiting-overlay" class="waiting-overlay hidden">
+        <div class="waiting-card">
+          <div class="waiting-header">
+            <h2>等待牌友入座 (4人)</h2>
+            <span class="waiting-pill">房间 <strong id="waiting-room-code">----</strong></span>
+          </div>
+          <p class="waiting-tip">
+            1号与3号为 <strong>红队</strong>，2号与4号为 <strong>蓝队</strong>（对家为队友）。<br />
+            当前过 A 规则：<strong id="waiting-rule-label" class="gold-text">标准过 A</strong>
+          </p>
+          <div class="waiting-invite-bar">
+            <button id="btn-copy-invite" class="btn accent full-width">📋 一键复制邀请链接</button>
+          </div>
+          <div id="seat-list" class="seat-list"></div>
+          <div id="host-controls" class="host-controls hidden">
+            <button id="btn-fill-ai" class="btn secondary">用 AI 补齐空位</button>
+            <button id="btn-start-game" class="btn primary" disabled>开始发牌</button>
+          </div>
+          <p id="guest-waiting-msg" class="guest-waiting-msg hidden">已入座，等待房主开始游戏...</p>
+        </div>
+      </div>
+
+      <!-- 对家 (上方) -->
+      <section class="seat seat-top" id="seat-top">
+        <div class="top-seat-row">
+          <div class="player-box compact-opp">
+            <div class="avatar-wrap">
+              <div class="avatar" id="top-avatar">👤</div>
+              <span class="rank-medal hidden" id="top-medal"></span>
+            </div>
+            <div class="player-meta">
+              <div class="player-name-row">
+                <span class="player-name" id="top-name">对家</span>
+                <span class="team-tag ally" id="top-team">队友</span>
+              </div>
+              <div class="player-tags">
+                <span class="count-inline">余 <strong id="top-count">0</strong> 张</span>
+                <span class="turn-dot hidden" id="top-turn">思考中</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="played-zone top-played" id="top-played"></div>
+      </section>
+
+      <!-- 左右对手区 -->
+      <div class="opponents-layer">
+        <!-- 左侧玩家 (上家 · 对手) -->
+        <section class="seat seat-left" id="seat-left">
+          <div class="opponent-head">
+            <div class="player-box">
+              <div class="avatar-wrap">
+                <div class="avatar" id="left-avatar">👤</div>
+                <span class="rank-medal hidden" id="left-medal"></span>
+              </div>
+              <div class="player-meta">
+                <div class="player-name" id="left-name">上家</div>
+                <div class="player-tags">
+                  <span class="team-tag opp" id="left-team">对手</span>
+                  <span class="turn-dot hidden" id="left-turn">思考中</span>
+                </div>
+              </div>
+            </div>
+            <div class="opponent-deck" id="left-deck" title="剩余手牌">
+              <div class="deck-back-stack">
+                <span class="deck-card"></span>
+                <span class="deck-card"></span>
+              </div>
+              <span class="card-count-badge" id="left-count">0</span>
+            </div>
+          </div>
+          <div class="played-zone left-played" id="left-played"></div>
+        </section>
+
+        <!-- 右侧玩家 (下家 · 对手) -->
+        <section class="seat seat-right" id="seat-right">
+          <div class="opponent-head reverse">
+            <div class="player-box">
+              <div class="avatar-wrap">
+                <div class="avatar" id="right-avatar">👤</div>
+                <span class="rank-medal hidden" id="right-medal"></span>
+              </div>
+              <div class="player-meta">
+                <div class="player-name" id="right-name">下家</div>
+                <div class="player-tags">
+                  <span class="team-tag opp" id="right-team">对手</span>
+                  <span class="turn-dot hidden" id="right-turn">思考中</span>
+                </div>
+              </div>
+            </div>
+            <div class="opponent-deck" id="right-deck" title="剩余手牌">
+              <div class="deck-back-stack">
+                <span class="deck-card"></span>
+                <span class="deck-card"></span>
+              </div>
+              <span class="card-count-badge" id="right-count">0</span>
+            </div>
+          </div>
+          <div class="played-zone right-played" id="right-played"></div>
+        </section>
+      </div>
+
+      <!-- 桌面中央特效横幅 -->
+      <div id="center-banner" class="center-banner hidden"></div>
+
+      <!-- 底部玩家 (自己) -->
+      <section class="seat seat-bottom" id="seat-bottom">
+        <div class="played-zone self-played" id="self-played"></div>
+
+        <!-- 进贡 / 还贡控制栏 -->
+        <div id="tribute-controls" class="action-bar tribute-bar hidden">
+          <span id="tribute-hint" class="tribute-hint-text">请选择要进贡的牌</span>
+          <button id="btn-confirm-tribute" class="btn primary">确认进贡</button>
+        </div>
+
+        <!-- 常规出牌控制栏 -->
+        <div id="play-controls" class="action-bar hidden">
+          <button id="btn-pass" class="btn ghost">不出</button>
+          <button id="btn-clear" class="btn secondary">重选</button>
+          <button id="btn-hint" class="btn accent">提示</button>
+          <button id="btn-play" class="btn primary">出牌</button>
+        </div>
+
+        <!-- 手牌区域（支持纵列理牌 / 双排展开无缝切换） -->
+        <div id="self-hand" class="hand-container layout-column"></div>
+
+        <!-- 底部自己信息条与理牌工具栏 -->
+        <div class="self-bar">
+          <div class="player-box compact">
+            <div class="avatar-wrap">
+              <div class="avatar" id="self-avatar">😎</div>
+              <span class="rank-medal hidden" id="self-medal"></span>
+            </div>
+            <div class="player-meta">
+              <div class="player-name-row">
+                <span class="player-name" id="self-name">我</span>
+                <span class="team-tag ally">我方</span>
+              </div>
+              <div class="player-tags">
+                <span class="count-inline">余 <strong id="self-count">0</strong> 张</span>
+                <span class="turn-dot hidden" id="self-turn">轮到你</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 掼蛋专属手牌工具 -->
+          <div class="hand-tools">
+            <button id="btn-toggle-layout" class="tool-pill" title="切换纵列理牌 / 双排展开">
+              🗂 纵列理牌
+            </button>
+            <button id="btn-pick-sf" class="tool-pill gold" title="一键高亮选中手里的同花顺">
+              ✨ 同花顺
+            </button>
+          </div>
+
+          <div class="quick-chat">
+            <button class="emote-btn" data-msg="快点吧，我等到花儿都谢了！" title="催促">⏱️</button>
+            <button class="emote-btn" data-msg="对家配合得漂亮！" title="夸赞">👏</button>
+            <button class="emote-btn" data-msg="我有炸，你先走！" title="报信">💣</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 单局结算 / 过A总胜利弹窗 -->
+      <div id="gameover-overlay" class="modal-overlay hidden">
+        <div class="modal-card gameover-card">
+          <div class="gameover-emblem" id="gameover-emblem">🏆</div>
+          <h2 id="gameover-title">本局结束</h2>
+          <p id="gameover-detail" class="gameover-detail"></p>
+          <div id="gameover-ranks" class="gameover-scores"></div>
+          <div class="modal-actions centered">
+            <button id="btn-next-round" class="btn primary large">下一局</button>
+            <button id="btn-back-lobby" class="btn secondary large">返回大厅</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== TURN / ICE 配置弹窗 ==================== -->
+    <div id="turn-modal" class="modal-overlay hidden">
+      <div class="modal-card">
+        <h2>WebRTC TURN / ICE 服务器</h2>
+        <p class="modal-desc">
+          当前已内置默认 Metered.ca TURN 中继配置。如需临时覆盖（仅保存在本机浏览器），可在下方填写自定义节点，或直接勾选强制中继以验证内置 TURN 连通性。
+        </p>
+        <div class="form-group">
+          <label for="turn-urls">TURN URL（可选，支持多行或逗号分隔）</label>
+          <textarea id="turn-urls" rows="2" placeholder="留空则继续使用内置 Metered.ca 节点&#10;turn:your-turn-server.com:3478"></textarea>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="turn-username">Username</label>
+            <input id="turn-username" type="text" placeholder="可选" />
+          </div>
+          <div class="form-group">
+            <label for="turn-credential">Credential</label>
+            <input id="turn-credential" type="password" placeholder="可选" />
+          </div>
+        </div>
+        <div class="form-group checkbox-row">
+          <label>
+            <input id="turn-force-relay" type="checkbox" />
+            仅使用 TURN 中继 (iceTransportPolicy: relay)
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-reset-turn" class="btn ghost">恢复默认</button>
+          <button id="btn-close-turn" class="btn secondary">取消</button>
+          <button id="btn-save-turn" class="btn primary">保存配置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 全局 Toast -->
+    <div id="toast-container" class="toast-container"></div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
