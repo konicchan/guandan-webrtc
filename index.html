@@ -137,7 +137,7 @@
             当前过 A 规则：<strong id="waiting-rule-label" class="gold-text">标准过 A</strong>
           </p>
           <div class="waiting-invite-bar">
-            <button id="btn-copy-invite" class="btn accent full-width">📋 一键复制邀请链接</button>
+            <button id="btn-copy-invite" class="btn accent full-width">一键复制邀请链接</button>
           </div>
           <div id="seat-list" class="seat-list"></div>
           <div id="host-controls" class="host-controls hidden">
@@ -271,7 +271,7 @@
             </div>
           </div>
 
-          <!-- 掼蛋专属手牌工具 -->
+          <!-- 掼蛋专属手牌工具 + 发言按钮 -->
           <div class="hand-tools">
             <button id="btn-toggle-layout" class="tool-pill" title="切换纵列理牌 / 双排展开">
               🗂 纵列理牌
@@ -279,15 +279,35 @@
             <button id="btn-pick-sf" class="tool-pill gold" title="一键高亮选中手里的同花顺">
               ✨ 同花顺
             </button>
-          </div>
-
-          <div class="quick-chat">
-            <button class="emote-btn" data-msg="快点吧，我等到花儿都谢了！" title="催促">⏱️</button>
-            <button class="emote-btn" data-msg="对家配合得漂亮！" title="夸赞">👏</button>
-            <button class="emote-btn" data-msg="我有炸，你先走！" title="报信">💣</button>
+            <button id="btn-chat-toggle" class="tool-pill chat-trigger" title="打开聊天与快捷发言">
+              发言<span id="chat-unread-dot" class="unread-dot hidden"></span>
+            </button>
           </div>
         </div>
       </section>
+
+      <!-- 悬浮聊天面板（点击「发言」呼出） -->
+      <div id="chat-panel" class="chat-panel hidden" role="dialog" aria-label="牌桌发言">
+        <div class="chat-panel-header">
+          <span class="chat-panel-title">牌桌发言</span>
+          <div class="chat-tabs" id="chat-tabs">
+            <button type="button" class="chat-tab active" data-tab="talk">交流</button>
+            <button type="button" class="chat-tab" data-tab="taunt">嘲讽</button>
+          </div>
+          <button type="button" id="btn-chat-close" class="chat-close" title="关闭">×</button>
+        </div>
+
+        <div id="chat-log" class="chat-log">
+          <div class="chat-log-empty">暂无消息，点下方快捷话术或直接打字发言</div>
+        </div>
+
+        <div id="chat-presets" class="chat-presets"></div>
+
+        <form id="chat-form" class="chat-input-row" autocomplete="off">
+          <input id="chat-input" type="text" maxlength="60" placeholder="打字发言..." />
+          <button type="submit" class="btn primary chat-send-btn">发送</button>
+        </form>
+      </div>
 
       <!-- 单局结算 / 过A总胜利弹窗 -->
       <div id="gameover-overlay" class="modal-overlay hidden">

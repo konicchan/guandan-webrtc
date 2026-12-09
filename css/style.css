@@ -354,6 +354,8 @@ html, body {
   font-size: 14px;
   outline: none;
   transition: border-color 0.16s, box-shadow 0.16s;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .form-group input:focus,
 .form-group textarea:focus,
@@ -382,26 +384,15 @@ html, body {
   text-align: left;
   transition: all 0.16s ease;
 }
-.seg-btn strong {
-  font-size: 13px;
-  color: var(--text);
-}
-.seg-btn span {
-  font-size: 10.5px;
-  color: var(--muted);
-  line-height: 1.25;
-}
+.seg-btn strong { font-size: 13px; color: var(--text); }
+.seg-btn span { font-size: 10.5px; color: var(--muted); line-height: 1.25; }
 .seg-btn.active {
   background: rgba(230, 191, 103, 0.16);
   border-color: var(--gold-bright);
   box-shadow: 0 0 0 1px rgba(252, 227, 154, 0.35);
 }
-.seg-btn.active strong {
-  color: var(--gold-bright);
-}
-.seg-btn.active span {
-  color: #e2e8f0;
-}
+.seg-btn.active strong { color: var(--gold-bright); }
+.seg-btn.active span { color: #e2e8f0; }
 
 .lobby-actions {
   display: grid;
@@ -424,10 +415,7 @@ html, body {
 }
 .divider span { padding: 0 12px; }
 
-.join-row {
-  display: flex;
-  gap: 8px;
-}
+.join-row { display: flex; gap: 8px; }
 .join-row input { flex: 1; text-transform: uppercase; font-weight: 600; letter-spacing: 0.8px; }
 .join-row .btn { border-radius: 12px; padding: 0 16px; flex-shrink: 0; }
 
@@ -519,11 +507,7 @@ html, body {
   background: rgba(230, 191, 103, 0.22);
 }
 
-.hud-level-badge {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.hud-level-badge { display: flex; align-items: center; gap: 8px; }
 .wild-mini {
   width: 30px;
   height: 36px;
@@ -538,11 +522,7 @@ html, body {
   font-weight: 900;
   box-shadow: 0 2px 8px rgba(230, 191, 103, 0.35);
 }
-.wild-meta {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.2;
-}
+.wild-meta { display: flex; flex-direction: column; line-height: 1.2; }
 .wild-title { font-size: 11px; font-weight: 700; color: var(--gold-bright); }
 .wild-sub { font-size: 10px; color: var(--muted); }
 
@@ -598,10 +578,7 @@ html, body {
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 .player-box.compact,
-.player-box.compact-opp {
-  padding: 5px 11px;
-  min-width: auto;
-}
+.player-box.compact-opp { padding: 5px 11px; min-width: auto; }
 .player-box.active-turn {
   border-color: var(--gold-bright);
   box-shadow: 0 0 0 2px rgba(252, 227, 154, 0.34), 0 0 18px rgba(230, 191, 103, 0.36);
@@ -745,10 +722,7 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   animation: playPop 0.2s ease-out;
 }
-.pass-label.tribute-tag {
-  color: var(--gold-bright);
-  border-color: var(--gold-line-strong);
-}
+.pass-label.tribute-tag { color: var(--gold-bright); border-color: var(--gold-line-strong); }
 
 .played-cards-row {
   display: flex;
@@ -798,12 +772,7 @@ html, body {
   border-radius: 999px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
-.tribute-hint-text {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--gold-bright);
-  margin-right: 4px;
-}
+.tribute-hint-text { font-size: 13px; font-weight: 600; color: var(--gold-bright); margin-right: 4px; }
 
 .self-bar {
   display: flex;
@@ -813,12 +782,10 @@ html, body {
   flex-wrap: wrap;
 }
 
-.hand-tools {
-  display: flex;
-  gap: 6px;
-}
+.hand-tools { display: flex; gap: 6px; }
 
 .tool-pill {
+  position: relative;
   height: 32px;
   padding: 0 11px;
   border-radius: 999px;
@@ -837,22 +804,170 @@ html, body {
   background: rgba(230, 191, 103, 0.12);
 }
 .tool-pill.gold:hover { background: rgba(230, 191, 103, 0.24); }
+.tool-pill.chat-trigger {
+  border-color: var(--gold-line-strong);
+  color: var(--gold-bright);
+}
 
-.quick-chat { display: flex; gap: 5px; }
-.emote-btn {
-  width: 32px;
-  height: 32px;
+.unread-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  border: 1px solid rgba(230, 191, 103, 0.25);
-  background: rgba(6, 22, 15, 0.72);
-  cursor: pointer;
-  font-size: 14px;
+  background: #ef4444;
+  border: 1.5px solid #062117;
+}
+
+/* ==================== 悬浮聊天面板（点击「发言」呼出） ==================== */
+.chat-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 66px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  background: linear-gradient(165deg, rgba(10, 32, 23, 0.96) 0%, rgba(5, 18, 13, 0.98) 100%);
+  border: 1px solid var(--gold-line-strong);
+  border-radius: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(252, 227, 154, 0.22);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: modalIn 0.18s ease-out;
+}
+
+.chat-panel-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  transition: transform 0.12s, background 0.15s;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(230, 191, 103, 0.16);
 }
-.emote-btn:hover { transform: scale(1.1); background: rgba(230, 191, 103, 0.2); }
+.chat-panel-title { font-size: 13px; font-weight: 700; color: var(--gold-bright); }
+
+.chat-tabs {
+  display: inline-flex;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+.chat-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.chat-tab.active {
+  background: rgba(230, 191, 103, 0.24);
+  color: var(--gold-bright);
+}
+
+.chat-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-soft);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-close:hover { background: rgba(255, 255, 255, 0.18); color: #fff; }
+
+.chat-log {
+  max-height: 108px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(2, 10, 7, 0.35);
+}
+.chat-log-empty {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: center;
+  padding: 10px 0;
+}
+.chat-log-item {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
+}
+.chat-log-item .chat-sender {
+  color: var(--gold);
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.chat-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  max-height: 176px;
+  overflow-y: auto;
+}
+.chat-preset-btn {
+  width: 100%;
+  text-align: left;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.chat-preset-btn:hover {
+  background: rgba(230, 191, 103, 0.15);
+  border-color: var(--gold-line-strong);
+  color: var(--gold-bright);
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 7px;
+  padding: 9px 12px 11px;
+  border-top: 1px solid rgba(230, 191, 103, 0.16);
+  background: rgba(4, 15, 11, 0.72);
+}
+.chat-input-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(2, 11, 8, 0.65);
+  color: #fff;
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chat-input-row input:focus { border-color: var(--gold); }
+.chat-send-btn {
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
 
 /* ==================== 精致扑克牌样式 ==================== */
 .card {
@@ -891,7 +1006,6 @@ html, body {
   border-color: #e5b769;
 }
 
-/* 级牌与逢人配专属高亮样式 */
 .card.level-card {
   border-color: #e5b769;
   background: linear-gradient(175deg, #fffef9 0%, #fbf5e4 70%, #f3e4c3 100%);
@@ -920,10 +1034,7 @@ html, body {
   letter-spacing: -0.6px;
   font-variant-numeric: tabular-nums;
 }
-.card-suit {
-  font-size: 13px;
-  margin-top: 1px;
-}
+.card-suit { font-size: 13px; margin-top: 1px; }
 .card-center-suit {
   position: absolute;
   bottom: 7px;
@@ -941,9 +1052,7 @@ html, body {
   letter-spacing: 1px;
 }
 .card.joker-small .card-center-suit,
-.card.joker-big .card-center-suit {
-  font-size: 24px;
-}
+.card.joker-big .card-center-suit { font-size: 24px; }
 
 .card-wild-badge {
   position: absolute;
@@ -980,7 +1089,6 @@ html, body {
   touch-action: none;
 }
 
-/* 模式 A：纵列理牌模式（同点数纵向叠放，一眼看清炸弹/三张/对子） */
 .hand-container.layout-column {
   min-height: 146px;
   overflow-x: auto;
@@ -1008,14 +1116,11 @@ html, body {
   border-radius: 7px;
   margin-top: var(--col-stack-y, -58px);
 }
-.rank-col .card:first-child {
-  margin-top: 0;
-}
+.rank-col .card:first-child { margin-top: 0; }
 .rank-col .card .card-rank { font-size: 14px; }
 .rank-col .card .card-suit { font-size: 11px; }
 .rank-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
 
-/* 纵列中选中状态：高亮金框 + 轻微上浮/着色，不挡住上下张 */
 .rank-col .card.selected {
   transform: translateY(-7px);
   border: 2px solid #f59e0b;
@@ -1043,7 +1148,6 @@ html, body {
   border-radius: 999px;
 }
 
-/* 模式 B：双排横向展开模式 */
 .hand-container.layout-rows {
   flex-direction: column;
   align-items: center;
@@ -1056,13 +1160,8 @@ html, body {
   align-items: flex-end;
   position: relative;
 }
-.hand-row.row-bottom {
-  margin-top: -48px;
-  z-index: 3;
-}
-.hand-row .card {
-  margin-left: var(--card-overlap, -30px);
-}
+.hand-row.row-bottom { margin-top: -48px; z-index: 3; }
+.hand-row .card { margin-left: var(--card-overlap, -30px); }
 .hand-row .card:first-child { margin-left: 0; }
 .hand-row .card.selected {
   transform: translateY(-18px);
@@ -1070,14 +1169,8 @@ html, body {
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(252, 227, 154, 0.78);
 }
 
-/* 不可选（进贡/还贡限制）暗化 */
-.card.disabled-card {
-  opacity: 0.42;
-  filter: grayscale(0.45);
-  cursor: not-allowed;
-}
+.card.disabled-card { opacity: 0.42; filter: grayscale(0.45); cursor: not-allowed; }
 
-/* 桌面已出小牌 */
 .card.played {
   width: var(--played-w);
   height: var(--played-h);
@@ -1171,11 +1264,7 @@ html, body {
   gap: 10px;
   margin-bottom: 8px;
 }
-.waiting-card h2, .modal-card h2 {
-  color: var(--gold-bright);
-  font-size: 19px;
-  font-weight: 800;
-}
+.waiting-card h2, .modal-card h2 { color: var(--gold-bright); font-size: 19px; font-weight: 800; }
 .waiting-pill {
   font-size: 12px;
   padding: 4px 10px;
@@ -1184,20 +1273,10 @@ html, body {
   border: 1px solid var(--gold-line-strong);
   color: var(--gold-bright);
 }
-.waiting-tip {
-  font-size: 12.5px;
-  color: var(--muted);
-  margin-bottom: 12px;
-  line-height: 1.5;
-}
+.waiting-tip { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }
 .waiting-invite-bar { margin-bottom: 14px; }
 
-.seat-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-bottom: 16px;
-}
+.seat-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 16px; }
 .seat-item {
   display: flex;
   align-items: center;
@@ -1335,7 +1414,12 @@ html, body {
 
   .action-bar .btn { padding: 8px 14px; font-size: 13px; }
   .tool-pill { height: 29px; padding: 0 9px; font-size: 11px; }
-  .quick-chat { display: none; }
+  .chat-panel {
+    left: 12px;
+    right: 12px;
+    bottom: 58px;
+    width: auto;
+  }
   .center-banner { font-size: 17px; padding: 9px 22px; }
 
   .lobby-card { padding: 20px 16px 18px; }
