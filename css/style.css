@@ -982,6 +982,7 @@ html, body {
   border: 1px solid #d5cab4;
   box-shadow: -2px 3px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.95);
   position: relative;
+  isolation: isolate;
   color: #141923;
   cursor: pointer;
   transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.13s ease, border-color 0.13s ease;
@@ -1172,11 +1173,27 @@ html, body {
   border-radius: 7px;
 }
 .custom-group-col .card + .card {
-  margin-top: var(--group-stack-y, -58px);
+  margin-top: max(var(--group-stack-y, -58px), -60px);
+}
+.custom-group-col .card .card-corner,
+.rank-col .card .card-corner {
+  top: 3px;
+  left: 4px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 2px;
 }
 .custom-group-col .card .card-rank { font-size: 14px; }
-.custom-group-col .card .card-suit { font-size: 11px; }
+.custom-group-col .card .card-suit { font-size: 11px; margin-top: 0; }
 .custom-group-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
+.custom-group-col .card.joker-small .card-rank,
+.custom-group-col .card.joker-big .card-rank,
+.rank-col .card.joker-small .card-rank,
+.rank-col .card.joker-big .card-rank {
+  writing-mode: horizontal-tb;
+  letter-spacing: 0;
+  font-size: 11px;
+}
 .custom-group-col .card.selected {
   transform: translateY(-7px);
   border: 2px solid #f59e0b;
@@ -1226,10 +1243,10 @@ html, body {
   border-radius: 7px;
 }
 .rank-col .card + .card {
-  margin-top: var(--col-stack-y, -58px);
+  margin-top: max(var(--col-stack-y, -58px), -60px);
 }
 .rank-col .card .card-rank { font-size: 14px; }
-.rank-col .card .card-suit { font-size: 11px; }
+.rank-col .card .card-suit { font-size: 11px; margin-top: 0; }
 .rank-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
 
 .rank-col .card.selected {
@@ -1512,14 +1529,31 @@ html, body {
   .card.played .card-suit { font-size: 9px; }
   .card.played .card-center-suit { font-size: 15px; }
 
+  .rank-col .card .card-corner,
+  .custom-group-col .card .card-corner {
+    top: 2px;
+    left: 3px;
+    gap: 1px;
+  }
   .rank-col .card .card-rank,
   .custom-group-col .card .card-rank { font-size: 12px; }
   .rank-col .card .card-suit,
   .custom-group-col .card .card-suit { font-size: 10px; }
+  .rank-col .card.joker-small .card-rank,
+  .rank-col .card.joker-big .card-rank,
+  .custom-group-col .card.joker-small .card-rank,
+  .custom-group-col .card.joker-big .card-rank { font-size: 10px; }
+  .rank-col .card .card-wild-badge,
+  .rank-col .card .card-level-dot,
+  .custom-group-col .card .card-wild-badge,
+  .custom-group-col .card .card-level-dot {
+    font-size: 7.5px;
+    padding: 1px 3px;
+  }
   .rank-col .card .card-center-suit,
   .custom-group-col .card .card-center-suit { font-size: 17px; bottom: 3px; right: 3px; }
-  .rank-col .card + .card { margin-top: var(--col-stack-y, -44px); }
-  .custom-group-col .card + .card { margin-top: var(--group-stack-y, -44px); }
+  .rank-col .card + .card { margin-top: max(var(--col-stack-y, -44px), -45px); }
+  .custom-group-col .card + .card { margin-top: max(var(--group-stack-y, -44px), -45px); }
 
   .hand-board-split { gap: 5px; justify-content: flex-start; }
   .hand-container.layout-rows { min-height: 124px; }
