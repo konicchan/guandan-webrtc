@@ -753,6 +753,7 @@ html, body {
   align-items: center;
   gap: 6px;
   width: 100%;
+  flex-shrink: 0;
 }
 
 .action-bar {
@@ -1090,6 +1091,7 @@ html, body {
   align-items: flex-end;
   padding: 14px 6px 2px;
   touch-action: none;
+  flex-shrink: 0;
 }
 
 .hand-board-split {
@@ -1100,7 +1102,7 @@ html, body {
   width: 100%;
   max-width: 1140px;
   overflow-x: auto;
-  padding: 2px 4px;
+  padding: 12px 4px 4px;
 }
 
 .custom-groups-zone {
@@ -1122,6 +1124,8 @@ html, body {
 }
 
 .group-header-bar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1166,9 +1170,10 @@ html, body {
   width: var(--col-card-w);
   height: var(--col-card-h);
   border-radius: 7px;
+}
+.custom-group-col .card + .card {
   margin-top: var(--group-stack-y, -58px);
 }
-.custom-group-col .card:first-of-type { margin-top: 0; }
 .custom-group-col .card .card-rank { font-size: 14px; }
 .custom-group-col .card .card-suit { font-size: 11px; }
 .custom-group-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
@@ -1198,7 +1203,7 @@ html, body {
   min-height: 146px;
   overflow-x: auto;
   justify-content: safe center;
-  padding: 10px 8px 4px;
+  padding: 12px 8px 4px;
 }
 
 .columns-wrap {
@@ -1219,9 +1224,10 @@ html, body {
   width: var(--col-card-w);
   height: var(--col-card-h);
   border-radius: 7px;
+}
+.rank-col .card + .card {
   margin-top: var(--col-stack-y, -58px);
 }
-.rank-col .card:first-child { margin-top: 0; }
 .rank-col .card .card-rank { font-size: 14px; }
 .rank-col .card .card-suit { font-size: 11px; }
 .rank-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
@@ -1512,8 +1518,8 @@ html, body {
   .custom-group-col .card .card-suit { font-size: 10px; }
   .rank-col .card .card-center-suit,
   .custom-group-col .card .card-center-suit { font-size: 17px; bottom: 3px; right: 3px; }
-  .rank-col .card { margin-top: var(--col-stack-y, -44px); }
-  .custom-group-col .card { margin-top: var(--group-stack-y, -44px); }
+  .rank-col .card + .card { margin-top: var(--col-stack-y, -44px); }
+  .custom-group-col .card + .card { margin-top: var(--group-stack-y, -44px); }
 
   .hand-board-split { gap: 5px; justify-content: flex-start; }
   .hand-container.layout-rows { min-height: 124px; }
