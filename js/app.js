@@ -1,6 +1,6 @@
 /**
  * 四人掼蛋前端交互与双排布渲染控制器
- * 支持：纵列理牌 / 双排展开无缝切换、一键提同花顺、进贡/还贡高亮、折叠聊天面板、WebRTC 4人联机
+ * 支持：自定义理牌分组（左侧多列堆叠 + 一键整组选牌）、纵列理牌 / 双排展开切换、一键提同花顺、进贡/还贡高亮、折叠聊天面板、WebRTC 4人联机
  */
 
 import {
@@ -11,13 +11,16 @@ import {
 } from './config.js';
 import {
   HAND_TYPES,
+  analyzeAllHands,
   findAllStraightFlushes,
   findHints,
   formatLevelLabel,
+  getHandLabel,
   getRankPower,
   isLevelCard,
   isWildcard,
   resolvePlay,
+  sortCards,
 } from './rules.js';
 import { GuandanEngine } from './engine.js';
 import { NetworkManager } from './network.js';
@@ -59,6 +62,8 @@ const btnConfirmTribute = $('btn-confirm-tribute');
 const playControls = $('play-controls');
 const btnPass = $('btn-pass');
 const selfHandEl = $('self-hand');
+const btnGroupCards = $('btn-group-cards');
+const btnUngroupAll = $('btn-ungroup-all');
 const btnToggleLayout = $('btn-toggle-layout');
 const centerBanner = $('center-banner');
 
@@ -114,6 +119,7 @@ let handLayout = localStorage.getItem('gd_hand_layout') || 'column'; // 'column'
 let mySeat = 0;
 let currentState = null;
 let selectedCardIds = new Set();
+let customGroups = []; // Array<number[]> 用户手动理出的牌组（放到左侧一列）
 let hintList = [];
 let hintCursor = 0;
 let sfList = [];
@@ -373,6 +379,7 @@ function leaveRoom() {
   mode = 'NONE';
   currentState = null;
   selectedCardIds.clear();
+  customGroups = [];
   chatMessages = [];
   closeChatPanel();
   chatUnreadDot.classList.add('hidden');
@@ -397,8 +404,75 @@ function copyInviteLink() {
   );
 }
 
+// ==================== 自定义理牌逻辑 ====================
+function pruneCustomGroups(hand, levelRank) {
+  const cardMap = new Map(hand.map((c) => [c.id, c]));
+  const nextGroups = [];
+  for (const grp of customGroups) {
+    const alive = grp.filter((id) => cardMap.has(id));
+    if (alive.length < 2) continue;
+    const all = analyzeAllHands(alive.map((id) => cardMap.get(id)), levelRank);
+    if (all.length > 0) {
+      nextGroups.push(alive);
+    }
+  }
+  customGroups = nextGroups;
+}
+
+function syncGroupButtonsState() {
+  if (!currentState || currentState.phase === 'LOBBY') {
+    btnGroupCards.classList.remove('gold', 'ready');
+    btnUngroupAll.classList.add('hidden');
+    return;
+  }
+  const chosen = currentState.myHand.filter((c) => selectedCardIds.has(c.id));
+  const valid =
+    chosen.length >= 2 &&
+    analyzeAllHands(chosen, currentState.levelRank).length > 0;
+  btnGroupCards.classList.toggle('gold', valid);
+  btnGroupCards.classList.toggle('ready', valid);
+  btnUngroupAll.classList.toggle('hidden', customGroups.length === 0);
+}
+
+function handleGroupSelectedCards() {
+  if (!currentState || currentState.phase === 'LOBBY') return;
+  const chosen = currentState.myHand.filter((c) => selectedCardIds.has(c.id));
+  if (chosen.length < 2) {
+    showToast('请先选中至少 2 张符合规则的牌型再点「理牌」');
+    return;
+  }
+  const all = analyzeAllHands(chosen, currentState.levelRank);
+  if (all.length === 0) {
+    showToast('所选牌不符合掼蛋牌型规则，无法理成一组');
+    return;
+  }
+
+  const pickedSet = new Set(chosen.map((c) => c.id));
+  const cardMap = new Map(currentState.myHand.map((c) => [c.id, c]));
+  customGroups = customGroups
+    .map((grp) => grp.filter((id) => !pickedSet.has(id)))
+    .filter(
+      (grp) =>
+        grp.length >= 2 &&
+        analyzeAllHands(grp.map((id) => cardMap.get(id)), currentState.levelRank).length > 0
+    );
+
+  const sortedIds = sortCards(chosen, currentState.levelRank).map((c) => c.id);
+  customGroups.push(sortedIds);
+
+  selectedCardIds.clear();
+  sound.select();
+  const label = getHandLabel(all[0]) || '牌组';
+  showToast(`已将「${label}」理到左侧第 ${customGroups.length} 列`);
+  renderAll();
+}
+
 // ==================== 状态渲染 ====================
 function applyStateSnapshot(state, ev) {
+  if (ev?.type === 'ROUND_START' || ev?.type === 'TRIBUTE_START' || ev?.type === 'RESIST_TRIBUTE') {
+    customGroups = [];
+  }
+
   currentState = state;
   mySeat = state.mySeat;
   hintList = [];
@@ -410,6 +484,7 @@ function applyStateSnapshot(state, ev) {
   for (const id of Array.from(selectedCardIds)) {
     if (!myIds.has(id)) selectedCardIds.delete(id);
   }
+  pruneCustomGroups(state.myHand, state.levelRank);
 
   if (state.tributePrompt?.needMe && state.tributePrompt.mode === 'TRIBUTE') {
     if (selectedCardIds.size === 0 && state.tributePrompt.validIds.length > 0) {
@@ -612,10 +687,75 @@ function renderSelf(seat, seatIdx, st) {
   }
 
   renderSelfHand(st);
+  syncGroupButtonsState();
 }
 
 function updateLayoutButtonLabel() {
   btnToggleLayout.textContent = handLayout === 'column' ? '🗂 纵列理牌' : '🃏 双排展开';
+}
+
+function buildCustomGroupsZone(validGroups, levelRank, restrictIds) {
+  const isMobile = window.innerWidth <= 720;
+  const groupsZone = document.createElement('div');
+  groupsZone.className = 'custom-groups-zone';
+
+  validGroups.forEach((grpCards, gIdx) => {
+    const colEl = document.createElement('div');
+    colEl.className = 'custom-group-col';
+
+    const stackY = isMobile
+      ? grpCards.length >= 6 ? -52 : grpCards.length >= 4 ? -48 : -44
+      : grpCards.length >= 6 ? -66 : grpCards.length >= 4 ? -61 : -56;
+    colEl.style.setProperty('--group-stack-y', `${stackY}px`);
+
+    const all = analyzeAllHands(grpCards, levelRank);
+    const typeLabel = all.length > 0 ? (getHandLabel(all[0]) || '牌组') : '牌组';
+
+    const headerBar = document.createElement('div');
+    headerBar.className = 'group-header-bar';
+
+    const typeBtn = document.createElement('button');
+    typeBtn.type = 'button';
+    typeBtn.className = 'group-type-btn';
+    typeBtn.textContent = typeLabel;
+    typeBtn.title = '点击整组选中 / 取消选中';
+    typeBtn.addEventListener('click', () => {
+      if (restrictIds) return;
+      const allSelected = grpCards.every((c) => selectedCardIds.has(c.id));
+      if (allSelected) {
+        grpCards.forEach((c) => selectedCardIds.delete(c.id));
+      } else {
+        grpCards.forEach((c) => selectedCardIds.add(c.id));
+      }
+      sound.select();
+      renderSelfHand(currentState);
+      syncGroupButtonsState();
+    });
+
+    const ungroupBtn = document.createElement('button');
+    ungroupBtn.type = 'button';
+    ungroupBtn.className = 'group-ungroup-btn';
+    ungroupBtn.textContent = '×';
+    ungroupBtn.title = '解散此组';
+    ungroupBtn.addEventListener('click', () => {
+      customGroups.splice(gIdx, 1);
+      sound.select();
+      renderSelfHand(currentState);
+      syncGroupButtonsState();
+    });
+
+    headerBar.appendChild(typeBtn);
+    headerBar.appendChild(ungroupBtn);
+    colEl.appendChild(headerBar);
+
+    for (const card of grpCards) {
+      colEl.appendChild(buildInteractiveCard(card, levelRank, restrictIds));
+    }
+
+    groupsZone.appendChild(colEl);
+  });
+
+  return groupsZone;
 }
 
 function renderSelfHand(st) {
@@ -628,16 +768,30 @@ function renderSelfHand(st) {
   selfHandEl.classList.toggle('layout-column', handLayout === 'column');
   selfHandEl.classList.toggle('layout-rows', handLayout === 'rows');
 
+  const cardMap = new Map(hand.map((c) => [c.id, c]));
+  const groupedIdSet = new Set();
+  const validGroups = [];
+
+  for (const grp of customGroups) {
+    const cards = grp.map((id) => cardMap.get(id)).filter(Boolean);
+    if (cards.length > 0) {
+      cards.forEach((c) => groupedIdSet.add(c.id));
+      validGroups.push(cards);
+    }
+  }
+
+  const ungrouped = hand.filter((c) => !groupedIdSet.has(c.id));
+
   if (handLayout === 'column') {
-    renderColumnLayout(hand, st.levelRank, restrictIds);
+    renderColumnLayout(ungrouped, validGroups, st.levelRank, restrictIds);
   } else {
-    renderTwoRowLayout(hand, st.levelRank, restrictIds);
+    renderTwoRowLayout(ungrouped, validGroups, st.levelRank, restrictIds);
   }
 }
 
-function renderColumnLayout(hand, levelRank, restrictIds) {
+function renderColumnLayout(ungroupedHand, validGroups, levelRank, restrictIds) {
   const groups = new Map();
-  for (const c of hand) {
+  for (const c of ungroupedHand) {
     const p = getRankPower(c.naturalValue, levelRank);
     if (!groups.has(p)) groups.set(p, []);
     groups.get(p).push(c);
@@ -648,17 +802,29 @@ function renderColumnLayout(hand, levelRank, restrictIds) {
   wrap.className = 'columns-wrap';
 
   const vw = window.innerWidth;
-  const colCount = sortedPowers.length;
+  const totalCols = validGroups.length + sortedPowers.length;
   const isMobile = vw <= 720;
   const baseCardW = isMobile ? 44 : 58;
-  const availW = Math.min(vw - 16, 1080);
+  const availW = Math.min(vw - 16, 1120);
 
   let gap = isMobile ? 3 : 5;
-  if (colCount > 1 && colCount * (baseCardW + gap) > availW) {
-    gap = Math.max(isMobile ? -12 : -8, Math.floor((availW - colCount * baseCardW) / (colCount - 1)));
+  if (totalCols > 1 && totalCols * (baseCardW + gap) > availW) {
+    gap = Math.max(isMobile ? -12 : -8, Math.floor((availW - totalCols * baseCardW) / (totalCols - 1)));
   }
   wrap.style.setProperty('--col-gap', `${gap}px`);
 
+  // 左侧先放用户手动理出来的牌组列
+  if (validGroups.length > 0) {
+    const groupsZone = buildCustomGroupsZone(validGroups, levelRank, restrictIds);
+    wrap.appendChild(groupsZone);
+    if (sortedPowers.length > 0) {
+      const divider = document.createElement('div');
+      divider.className = 'groups-divider';
+      wrap.appendChild(divider);
+    }
+  }
+
+  // 右侧放其余按点数自动纵列的牌
   for (const p of sortedPowers) {
     const colCards = groups.get(p);
     const colEl = document.createElement('div');
@@ -686,33 +852,61 @@ function renderColumnLayout(hand, levelRank, restrictIds) {
   selfHandEl.appendChild(wrap);
 }
 
-function renderTwoRowLayout(hand, levelRank, restrictIds) {
+function renderTwoRowLayout(ungroupedHand, validGroups, levelRank, restrictIds) {
   const vw = window.innerWidth;
-  const useTwoRows = hand.length > 13 || (vw <= 720 && hand.length > 10);
+  const isMobile = vw <= 720;
+
+  if (validGroups.length > 0) {
+    const splitWrap = document.createElement('div');
+    splitWrap.className = 'hand-board-split';
+    splitWrap.appendChild(buildCustomGroupsZone(validGroups, levelRank, restrictIds));
+
+    if (ungroupedHand.length > 0) {
+      const divider = document.createElement('div');
+      divider.className = 'groups-divider';
+      splitWrap.appendChild(divider);
+
+      const rightArea = document.createElement('div');
+      rightArea.className = 'ungrouped-hand-area';
+      const availRight = Math.max(200, vw - validGroups.length * (isMobile ? 52 : 68) - 36);
+      appendTwoRowCards(rightArea, ungroupedHand, levelRank, restrictIds, availRight);
+      splitWrap.appendChild(rightArea);
+    }
+
+    selfHandEl.appendChild(splitWrap);
+    return;
+  }
+
+  appendTwoRowCards(selfHandEl, ungroupedHand, levelRank, restrictIds, vw);
+}
+
+function appendTwoRowCards(container, cards, levelRank, restrictIds, availWidth) {
+  const vw = window.innerWidth;
+  const useTwoRows = cards.length > 13 || (vw <= 720 && cards.length > 10);
   const rows = useTwoRows
-    ? [hand.slice(0, Math.ceil(hand.length / 2)), hand.slice(Math.ceil(hand.length / 2))]
-    : [hand];
+    ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))]
+    : [cards];
 
   rows.forEach((rowCards, rowIdx) => {
     const rowEl = document.createElement('div');
     rowEl.className = `hand-row ${rowIdx === 1 ? 'row-bottom' : 'row-top'}`;
-    const overlap = computeRowOverlap(rowCards.length, vw);
+    const overlap = computeRowOverlap(rowCards.length, availWidth);
     rowEl.style.setProperty('--card-overlap', `${overlap}px`);
 
     for (const card of rowCards) {
       rowEl.appendChild(buildInteractiveCard(card, levelRank, restrictIds));
     }
-    selfHandEl.appendChild(rowEl);
+    container.appendChild(rowEl);
   });
 }
 
-function computeRowOverlap(count, vw) {
+function computeRowOverlap(count, availWidth) {
   if (count <= 1) return 0;
-  const isMobile = vw <= 720;
+  const isMobile = window.innerWidth <= 720;
   const cardW = isMobile ? 54 : 66;
   const maxStep = isMobile ? 30 : 38;
   const minStep = isMobile ? 18 : 22;
-  const availW = Math.min(vw - 20, 960);
+  const availW = Math.min(availWidth - 20, 960);
   const idealStep = (availW - cardW) / (count - 1);
   const step = Math.max(minStep, Math.min(maxStep, idealStep));
   return Math.round(step - cardW);
@@ -801,10 +995,12 @@ function setCardSelected(cardId, el, selected) {
     selectedCardIds.add(cardId);
     el.classList.add('selected');
     sound.select();
+    syncGroupButtonsState();
   } else if (!selected && had) {
     selectedCardIds.delete(cardId);
     el.classList.remove('selected');
     sound.select();
+    syncGroupButtonsState();
   }
 }
 
@@ -986,12 +1182,22 @@ $('btn-back-lobby').addEventListener('click', leaveRoom);
 btnNextRound.addEventListener('click', () => {
   if (mode === 'HOST' || mode === 'SOLO') {
     selectedCardIds.clear();
+    customGroups = [];
     if (currentState?.phase === 'MATCH_OVER') {
       engine.startNewMatch();
     } else {
       engine.startRound();
     }
   }
+});
+
+// 手动理牌与还原按钮
+btnGroupCards.addEventListener('click', handleGroupSelectedCards);
+btnUngroupAll.addEventListener('click', () => {
+  customGroups = [];
+  sound.select();
+  renderAll();
+  showToast('已还原默认手牌顺序');
 });
 
 btnConfirmTribute.addEventListener('click', () => {
@@ -1054,7 +1260,10 @@ btnPass.addEventListener('click', () => {
 
 $('btn-clear').addEventListener('click', () => {
   selectedCardIds.clear();
-  if (currentState) renderSelfHand(currentState);
+  if (currentState) {
+    renderSelfHand(currentState);
+    syncGroupButtonsState();
+  }
 });
 
 $('btn-hint').addEventListener('click', () => {
@@ -1077,6 +1286,7 @@ $('btn-hint').addEventListener('click', () => {
   selectedCardIds = new Set(pick.map((c) => c.id));
   sound.select();
   renderSelfHand(currentState);
+  syncGroupButtonsState();
 });
 
 btnToggleLayout.addEventListener('click', () => {
@@ -1102,6 +1312,7 @@ $('btn-pick-sf').addEventListener('click', () => {
   selectedCardIds = new Set(pick.cards.map((c) => c.id));
   sound.select();
   renderSelfHand(currentState);
+  syncGroupButtonsState();
   showToast(
     pick.wildsUsed > 0
       ? `已选中同花顺（含 ${pick.wildsUsed} 张逢人配）`
@@ -1145,7 +1356,6 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// 音效开关
 btnSound.addEventListener('click', () => {
   sound.enabled = !sound.enabled;
   btnSound.textContent = sound.enabled ? '🔊' : '🔇';

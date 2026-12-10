@@ -249,10 +249,10 @@
           <button id="btn-play" class="btn primary">出牌</button>
         </div>
 
-        <!-- 手牌区域（支持纵列理牌 / 双排展开无缝切换） -->
+        <!-- 手牌区域（支持纵列理牌 / 双排展开 + 左侧自定义分组） -->
         <div id="self-hand" class="hand-container layout-column"></div>
 
-        <!-- 底部自己信息条与理牌工具栏 -->
+        <!-- 底部自己信息条与理牌/发言工具 -->
         <div class="self-bar">
           <div class="player-box compact">
             <div class="avatar-wrap">
@@ -273,6 +273,8 @@
 
           <!-- 掼蛋专属手牌工具 + 发言按钮 -->
           <div class="hand-tools">
+            <button id="btn-group-cards" class="tool-pill" title="将选中的合法牌型理成一列放到左侧">理牌</button>
+            <button id="btn-ungroup-all" class="tool-pill hidden" title="取消所有手动分组">还原</button>
             <button id="btn-toggle-layout" class="tool-pill" title="切换纵列理牌 / 双排展开">
               🗂 纵列理牌
             </button>

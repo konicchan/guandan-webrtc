@@ -364,7 +364,6 @@ html, body {
   box-shadow: 0 0 0 3px rgba(230, 191, 103, 0.16);
 }
 
-/* 过 A 规则双选项切换 */
 .rule-segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -782,7 +781,7 @@ html, body {
   flex-wrap: wrap;
 }
 
-.hand-tools { display: flex; gap: 6px; }
+.hand-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
 
 .tool-pill {
   position: relative;
@@ -804,6 +803,10 @@ html, body {
   background: rgba(230, 191, 103, 0.12);
 }
 .tool-pill.gold:hover { background: rgba(230, 191, 103, 0.24); }
+.tool-pill.gold.ready {
+  background: linear-gradient(180deg, rgba(250, 224, 148, 0.28), rgba(224, 168, 62, 0.2));
+  box-shadow: 0 0 12px rgba(230, 191, 103, 0.32);
+}
 .tool-pill.chat-trigger {
   border-color: var(--gold-line-strong);
   color: var(--gold-bright);
@@ -1079,14 +1082,116 @@ html, body {
   z-index: 3;
 }
 
-/* ==================== 两种手牌排布模式 ==================== */
+/* ==================== 两种手牌排布 + 左侧自定义理牌列 ==================== */
 .hand-container {
   width: 100%;
   display: flex;
   justify-content: center;
   align-items: flex-end;
-  padding: 16px 6px 2px;
+  padding: 14px 6px 2px;
   touch-action: none;
+}
+
+.hand-board-split {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 1140px;
+  overflow-x: auto;
+  padding: 2px 4px;
+}
+
+.custom-groups-zone {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.custom-group-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(6, 22, 15, 0.56);
+  border: 1px solid rgba(230, 191, 103, 0.36);
+  border-radius: 9px;
+  padding: 2px 2px 3px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+.group-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+
+.group-type-btn {
+  flex: 1;
+  border: none;
+  border-radius: 5px;
+  background: rgba(230, 191, 103, 0.22);
+  color: var(--gold-bright);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 2px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s;
+}
+.group-type-btn:hover { background: rgba(230, 191, 103, 0.38); }
+
+.group-ungroup-btn {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.group-ungroup-btn:hover { background: rgba(220, 38, 38, 0.45); color: #fff; }
+
+.custom-group-col .card {
+  width: var(--col-card-w);
+  height: var(--col-card-h);
+  border-radius: 7px;
+  margin-top: var(--group-stack-y, -58px);
+}
+.custom-group-col .card:first-of-type { margin-top: 0; }
+.custom-group-col .card .card-rank { font-size: 14px; }
+.custom-group-col .card .card-suit { font-size: 11px; }
+.custom-group-col .card .card-center-suit { font-size: 22px; bottom: 5px; right: 5px; }
+.custom-group-col .card.selected {
+  transform: translateY(-7px);
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 0 2px rgba(252, 227, 154, 0.8), 0 6px 14px rgba(0, 0, 0, 0.5);
+  z-index: 4;
+}
+
+.groups-divider {
+  width: 1.5px;
+  align-self: stretch;
+  min-height: 76px;
+  background: linear-gradient(180deg, transparent 0%, rgba(230, 191, 103, 0.44) 50%, transparent 100%);
+  flex-shrink: 0;
+}
+
+.ungrouped-hand-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .hand-container.layout-column {
@@ -1401,11 +1506,16 @@ html, body {
   .card.played .card-suit { font-size: 9px; }
   .card.played .card-center-suit { font-size: 15px; }
 
-  .rank-col .card .card-rank { font-size: 12px; }
-  .rank-col .card .card-suit { font-size: 10px; }
-  .rank-col .card .card-center-suit { font-size: 17px; bottom: 3px; right: 3px; }
+  .rank-col .card .card-rank,
+  .custom-group-col .card .card-rank { font-size: 12px; }
+  .rank-col .card .card-suit,
+  .custom-group-col .card .card-suit { font-size: 10px; }
+  .rank-col .card .card-center-suit,
+  .custom-group-col .card .card-center-suit { font-size: 17px; bottom: 3px; right: 3px; }
   .rank-col .card { margin-top: var(--col-stack-y, -44px); }
+  .custom-group-col .card { margin-top: var(--group-stack-y, -44px); }
 
+  .hand-board-split { gap: 5px; justify-content: flex-start; }
   .hand-container.layout-rows { min-height: 124px; }
   .hand-row.row-bottom { margin-top: -38px; }
   .hand-row .card.selected { transform: translateY(-14px); }
